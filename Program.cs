@@ -9,7 +9,7 @@ using Microsoft.Extensions.Logging.Abstractions;
 
 internal static class Program
 {
-	private const string ResearchModelAlias = "qwen2.5-3b-instruct";
+	private const string ResearchModelAlias = "gemma-3-4b-it";
 	private const string PreferredVariantHint = "cpu";
 	private const string ApplicationName = "llamasharp-self-contained";
 	private static string CurrentDefaultModelAlias = ResearchModelAlias;
@@ -50,6 +50,7 @@ internal static class Program
 			}
 
 			ApplyPersistedDefaultSelection(defaultModelPath);
+			await NormalizeDefaultSelectionAsync(catalog, defaultModelPath);
 			AppLog.Info("default-model", $"Modelo default atual: alias={CurrentDefaultModelAlias}, variantId={CurrentDefaultVariantId ?? "<null>"}");
 
 			LoadedModelSession? activeSession = null;
@@ -274,6 +275,23 @@ internal static class Program
 		string json = JsonSerializer.Serialize(selection, FileJsonOptions);
 		await File.WriteAllTextAsync(defaultModelPath, json);
 		AppLog.Info("default-model", $"Default persistido salvo em {defaultModelPath}");
+	}
+
+	private static async Task NormalizeDefaultSelectionAsync(CatalogFile catalog, string defaultModelPath)
+	{
+		CatalogModel? selectedModel = ResolveModel(catalog, CurrentDefaultModelAlias, CurrentDefaultVariantId, mustSupportImage: false);
+		if (selectedModel is not null)
+		{
+			CurrentDefaultModelAlias = selectedModel.Alias;
+			CurrentDefaultVariantId = selectedModel.VariantId;
+			return;
+		}
+
+		CatalogModel fallbackModel = catalog.Models.First();
+		CurrentDefaultModelAlias = fallbackModel.Alias;
+		CurrentDefaultVariantId = fallbackModel.VariantId;
+		AppLog.Warn("default-model", $"Default persistido nao existe mais no catalogo. Ajustado para {DescribeModel(fallbackModel)}");
+		await SaveDefaultSelectionAsync(defaultModelPath);
 	}
 
 	private static async Task<LoadedModelSession?> EnsureModelSessionAsync(
@@ -715,7 +733,7 @@ internal static class Program
 		}
 
 		Console.WriteLine("\nExecutando fluxo...\n");
-		AppLog.Info("workflow-research", $"Fluxo de pesquisa iniciado. tema={input}");
+		AppLog.Info("workflow-research", $"Fluxo de pesquisa iniciado. tema={input}, model={session.ModelDescription}");
 
 		string research = await session.RunTextAsync(
 			"Voce e um pesquisador rigoroso. Busque fatos, dados e ideias sobre o tema. Seja detalhista.",
@@ -737,7 +755,7 @@ internal static class Program
 		Console.WriteLine(string.IsNullOrWhiteSpace(finalSummary) ? "Sem resultado." : finalSummary);
 		Console.WriteLine("\n" + new string('-', 80));
 		Console.WriteLine();
-		AppLog.Info("workflow-research", $"Fluxo de pesquisa concluido. tema={input}, resumoLength={finalSummary.Length}");
+		AppLog.Info("workflow-research", $"Fluxo de pesquisa concluido. tema={input}, model={session.ModelDescription}, resumoLength={finalSummary.Length}");
 	}
 
 	private static string? PromptImagePath()
@@ -779,7 +797,7 @@ internal static class Program
 		}
 
 		Console.WriteLine("\nDescrevendo imagem...\n");
-		AppLog.Info("workflow-image", $"Fluxo de descricao de imagem iniciado. path={imagePath}");
+		AppLog.Info("workflow-image", $"Fluxo de descricao de imagem iniciado. path={imagePath}, model={session.ModelDescription}");
 
 		try
 		{
@@ -792,7 +810,7 @@ internal static class Program
 			Console.WriteLine(string.IsNullOrWhiteSpace(description) ? "Sem resultado." : description);
 			Console.WriteLine("\n" + new string('-', 80));
 			Console.WriteLine();
-			AppLog.Info("workflow-image", $"Fluxo de imagem concluido. path={imagePath}, descriptionLength={description.Length}");
+			AppLog.Info("workflow-image", $"Fluxo de imagem concluido. path={imagePath}, model={session.ModelDescription}, descriptionLength={description.Length}");
 		}
 		catch (Exception ex) when (IsUnsupportedMultimodalRequest(ex))
 		{
@@ -856,7 +874,8 @@ internal static class Program
 	private static bool SupportsImageInput(CatalogModel model)
 	{
 		return model.InputModalities.Contains("image", StringComparison.OrdinalIgnoreCase)
-			|| model.Files.Any(file => string.Equals(file.Kind, "projector", StringComparison.OrdinalIgnoreCase));
+			&& model.Files.Any(file => string.Equals(file.Kind, "model", StringComparison.OrdinalIgnoreCase))
+			&& model.Files.Any(file => string.Equals(file.Kind, "projector", StringComparison.OrdinalIgnoreCase));
 	}
 
 	private static bool VariantMatches(CatalogModel model, string? preferredVariantId, string preferredVariantHint)
@@ -993,6 +1012,7 @@ internal static class Program
 		private readonly MtmdWeights? _clipModel;
 		private readonly InteractiveExecutor? _visionExecutor;
 		private readonly string? _visionMediaMarker;
+		private readonly string _modelDescription;
 
 		private LoadedModelSession(
 			AppMode mode,
@@ -1007,6 +1027,7 @@ internal static class Program
 			Mode = mode;
 			Alias = model.Alias;
 			VariantId = model.VariantId;
+			_modelDescription = DescribeModel(model);
 			_weights = weights;
 			_textModelParams = textModelParams;
 			_context = context;
@@ -1026,6 +1047,8 @@ internal static class Program
 		public string Alias { get; }
 
 		public string VariantId { get; }
+
+		public string ModelDescription => _modelDescription;
 
 		public InferenceParams InferenceParams { get; }
 
@@ -1102,7 +1125,7 @@ internal static class Program
 
 		public string DisplayName { get; set; } = string.Empty;
 
-		public string InputModalities { get; set; } = "text";
+		public string InputModalities { get; set; } = "text,image,text";
 
 		public int? ContextSize { get; set; }
 
