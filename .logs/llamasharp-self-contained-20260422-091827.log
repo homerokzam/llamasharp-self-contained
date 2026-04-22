@@ -1,0 +1,28 @@
+﻿2026-04-22T09:18:27.3279030-03:00 [INFO] [logging] Log inicializado em /Users/homerokzam/iCloud-Local/Projects/FocusFlowAI/src/llamasharp-self-contained/.logs/llamasharp-self-contained-20260422-091827.log
+2026-04-22T09:18:27.3284880-03:00 [INFO] [startup] Aplicacao iniciando.
+2026-04-22T09:18:27.3317540-03:00 [INFO] [startup] Diretorios preparados. appRoot=/Users/homerokzam/iCloud-Local/Projects/FocusFlowAI/src/llamasharp-self-contained/.llamasharp-local, modelCacheDir=/Users/homerokzam/iCloud-Local/Projects/FocusFlowAI/src/llamasharp-self-contained/.llamasharp-local/models, logsDir=/Users/homerokzam/iCloud-Local/Projects/FocusFlowAI/src/llamasharp-self-contained/.logs
+2026-04-22T09:18:27.3529330-03:00 [INFO] [catalog] Catalogo local mantido. localVersion=4, bundledVersion=4
+2026-04-22T09:18:27.3566280-03:00 [INFO] [catalog] Catalogo carregado com 9 modelos. version=4
+2026-04-22T09:18:27.3571780-03:00 [INFO] [default-model] Default persistido carregado. alias=qwen2.5-3b-instruct, variantId=qwen2.5-3b-instruct-q4_k_m-cpu
+2026-04-22T09:18:27.3572260-03:00 [INFO] [default-model] Modelo default atual: alias=qwen2.5-3b-instruct, variantId=qwen2.5-3b-instruct-q4_k_m-cpu
+2026-04-22T09:18:29.1615700-03:00 [INFO] [menu] Opcao selecionada: 3
+2026-04-22T09:18:31.9956200-03:00 [INFO] [model-resolution] Modelo vision resolvido automaticamente: LLaVA v1.5 7B Q4_K | llava-v1.5-7b | llava-v1.5-7b-q4_k-cpu
+2026-04-22T09:18:31.9986840-03:00 [INFO] [model-load] Iniciando carga de modelo. mode=ImageDescription, model=LLaVA v1.5 7B Q4_K | llava-v1.5-7b | llava-v1.5-7b-q4_k-cpu
+2026-04-22T09:18:31.9995350-03:00 [INFO] [download] Arquivo ja presente em cache: /Users/homerokzam/iCloud-Local/Projects/FocusFlowAI/src/llamasharp-self-contained/.llamasharp-local/models/llava-v1.5-7b/llava-v1.5-7b-q4_k-cpu/llava-v1.5-7b-Q4_K.gguf
+2026-04-22T09:18:31.9996250-03:00 [INFO] [download] Arquivo ja presente em cache: /Users/homerokzam/iCloud-Local/Projects/FocusFlowAI/src/llamasharp-self-contained/.llamasharp-local/models/llava-v1.5-7b/llava-v1.5-7b-q4_k-cpu/llava-v1.5-7b-mmproj-Q4_0.gguf
+2026-04-22T09:18:33.6377570-03:00 [INFO] [model-load] Modelo carregado com sucesso: LLaVA v1.5 7B Q4_K | llava-v1.5-7b | llava-v1.5-7b-q4_k-cpu
+2026-04-22T09:18:33.9708770-03:00 [ERROR] [fatal] Falha nao tratada na aplicacao.
+System.Reflection.TargetInvocationException: Exception has been thrown by the target of an invocation.
+ ---> LLama.Exceptions.LoadWeightsFailedException: Failed to load model '/Users/homerokzam/iCloud-Local/Projects/FocusFlowAI/src/llamasharp-self-contained/.llamasharp-local/models/llava-v1.5-7b/llava-v1.5-7b-q4_k-cpu/llava-v1.5-7b-mmproj-Q4_0.gguf'
+   at LLama.Native.SafeMtmdModelHandle.LoadFromFile(String modelPath, LLamaWeights textModel, MtmdContextParams mtmdCtxParams)
+   at System.Reflection.MethodBaseInvoker.InterpretedInvoke_Method(Object obj, IntPtr* args)
+   at System.Reflection.MethodBaseInvoker.InvokeDirectByRefWithFewArgs(Object obj, Span`1 copyOfArgs, BindingFlags invokeAttr)
+   --- End of inner exception stack trace ---
+   at System.Reflection.MethodBaseInvoker.InvokeDirectByRefWithFewArgs(Object obj, Span`1 copyOfArgs, BindingFlags invokeAttr)
+   at System.Reflection.MethodBaseInvoker.InvokeWithFewArgs(Object obj, BindingFlags invokeAttr, Binder binder, Object[] parameters, CultureInfo culture)
+   at System.Reflection.RuntimeMethodInfo.Invoke(Object obj, BindingFlags invokeAttr, Binder binder, Object[] parameters, CultureInfo culture)
+   at Program.LoadMultimodalWeights(String projectorPath, LLamaWeights textWeights) in /Users/homerokzam/iCloud-Local/Projects/FocusFlowAI/src/llamasharp-self-contained/Program.cs:line 753
+   at Program.LoadModelSessionAsync(CatalogModel model, AppMode mode, String modelCacheDir) in /Users/homerokzam/iCloud-Local/Projects/FocusFlowAI/src/llamasharp-self-contained/Program.cs:line 415
+   at Program.EnsureModelSessionAsync(LoadedModelSession currentSession, AppMode desiredMode, CatalogFile catalog, String modelCacheDir) in /Users/homerokzam/iCloud-Local/Projects/FocusFlowAI/src/llamasharp-self-contained/Program.cs:line 316
+   at Program.Main() in /Users/homerokzam/iCloud-Local/Projects/FocusFlowAI/src/llamasharp-self-contained/Program.cs:line 89
+2026-04-22T09:18:33.9767080-03:00 [INFO] [shutdown] Aplicacao finalizada.
