@@ -17,7 +17,6 @@
   <ItemGroup>
     <PackageReference Include="LLamaSharp" Version="0.26.0" />
     <PackageReference Include="LLamaSharp.Backend.Cpu" Version="0.26.0" />
-    <PackageReference Include="Microsoft.WindowsAppSDK" Version="1.8.260416003" />
   </ItemGroup>
 
   <ItemGroup>
@@ -27,7 +26,7 @@
   </ItemGroup>
 
   <ItemGroup Condition="'$(IsWindows)' == 'true'">
-    <PackageReference Include="Microsoft.WindowsAppSDK" Version="1.4.0" />
+    <PackageReference Include="Microsoft.WindowsAppSDK" Version="1.8.260416003" />
     <PackageReference Include="LLamaSharp.Backend.Cuda12.Windows" Version="0.26.0" />
   </ItemGroup>
 

@@ -1,4 +1,4 @@
-﻿using System.Reflection;
+﻿using System.Security.Cryptography;
 using System.Text.Json;
 using LLama;
 using LLama.Abstractions;
@@ -472,38 +472,172 @@ internal static class Program
 		foreach (CatalogModelFile file in model.Files)
 		{
 			string destinationPath = GetLocalFilePath(model, modelCacheDir, file.Kind);
+			RemoteFileMetadata metadata = await ResolveRemoteFileMetadataAsync(file);
+
 			if (File.Exists(destinationPath))
 			{
-				AppLog.Info("download", $"Arquivo ja presente em cache: {destinationPath}");
-				continue;
+				if (await IsCachedFileValidAsync(destinationPath, model, file, metadata))
+				{
+					AppLog.Info("download", $"Arquivo ja presente em cache: {destinationPath}");
+					continue;
+				}
+
+				TryDeleteFile(destinationPath);
 			}
 
 			Console.WriteLine($"Baixando {file.FileName}...");
-			AppLog.Info("download", $"Iniciando download. alias={model.Alias}, kind={file.Kind}, url={file.DownloadUrl}, destination={destinationPath}");
+			AppLog.Info("download", $"Iniciando download. alias={model.Alias}, kind={file.Kind}, url={file.DownloadUrl}, destination={destinationPath}, expectedBytes={(metadata.SizeBytes?.ToString() ?? "unknown")}, expectedSha256={(metadata.Sha256 ?? "unknown")}");
 
 			try
 			{
-				await DownloadFileAsync(file.DownloadUrl, destinationPath);
+				await DownloadFileAsync(file.DownloadUrl, destinationPath, metadata);
 				AppLog.Info("download", $"Download concluido. alias={model.Alias}, kind={file.Kind}, destination={destinationPath}");
 			}
 			catch (Exception ex)
 			{
 				TryDeleteFile(destinationPath);
+				TryDeleteFile(destinationPath + ".part");
 				AppLog.Error("download", $"Falha no download. alias={model.Alias}, kind={file.Kind}, destination={destinationPath}", ex);
 				throw new ModelDownloadException(model.Alias, file.FileName, file.DownloadUrl, ex);
 			}
 		}
 	}
 
-	private static async Task DownloadFileAsync(string url, string destinationPath)
+	private static async Task<bool> IsCachedFileValidAsync(string path, CatalogModel model, CatalogModelFile file, RemoteFileMetadata metadata)
+	{
+		if (metadata.SizeBytes is long expectedBytes)
+		{
+			long localBytes = new FileInfo(path).Length;
+			if (localBytes != expectedBytes)
+			{
+				AppLog.Warn("download", $"Arquivo em cache com tamanho divergente. alias={model.Alias}, kind={file.Kind}, localBytes={localBytes}, expectedBytes={expectedBytes}, path={path}");
+				return false;
+			}
+		}
+
+		if (!string.IsNullOrWhiteSpace(metadata.Sha256))
+		{
+			string localSha256 = await ComputeFileSha256Async(path);
+			if (!string.Equals(localSha256, metadata.Sha256, StringComparison.OrdinalIgnoreCase))
+			{
+				AppLog.Warn("download", $"Arquivo em cache com sha256 divergente. alias={model.Alias}, kind={file.Kind}, localSha256={localSha256}, expectedSha256={metadata.Sha256}, path={path}");
+				return false;
+			}
+		}
+
+		return true;
+	}
+
+	private static async Task<RemoteFileMetadata> ResolveRemoteFileMetadataAsync(CatalogModelFile file)
+	{
+		if (file.SizeBytes is not null || !string.IsNullOrWhiteSpace(file.Sha256))
+		{
+			return new RemoteFileMetadata(file.SizeBytes, file.Sha256);
+		}
+
+		RemoteFileMetadata? lfsMetadata = await TryGetHuggingFaceLfsMetadataAsync(file.DownloadUrl);
+		if (lfsMetadata is not null)
+		{
+			return lfsMetadata;
+		}
+
+		return new RemoteFileMetadata(await TryGetRemoteFileSizeAsync(file.DownloadUrl), null);
+	}
+
+	private static async Task<RemoteFileMetadata?> TryGetHuggingFaceLfsMetadataAsync(string downloadUrl)
+	{
+		string? rawUrl = TryBuildHuggingFaceRawUrl(downloadUrl);
+		if (rawUrl is null)
+		{
+			return null;
+		}
+
+		try
+		{
+			using HttpResponseMessage response = await HttpClient.GetAsync(rawUrl, HttpCompletionOption.ResponseHeadersRead);
+			if (!response.IsSuccessStatusCode)
+			{
+				AppLog.Warn("download", $"Nao foi possivel carregar o ponteiro LFS do Hugging Face. status={(int)response.StatusCode}, url={rawUrl}");
+				return null;
+			}
+
+			string pointer = await response.Content.ReadAsStringAsync();
+			string? sha256 = null;
+			long? sizeBytes = null;
+
+			foreach (string rawLine in pointer.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+			{
+				if (rawLine.StartsWith("oid sha256:", StringComparison.OrdinalIgnoreCase))
+				{
+					sha256 = rawLine["oid sha256:".Length..].Trim().ToLowerInvariant();
+				}
+				else if (rawLine.StartsWith("size ", StringComparison.OrdinalIgnoreCase) && long.TryParse(rawLine[5..].Trim(), out long parsedSize))
+				{
+					sizeBytes = parsedSize;
+				}
+			}
+
+			if (sizeBytes is null && string.IsNullOrWhiteSpace(sha256))
+			{
+				return null;
+			}
+
+			return new RemoteFileMetadata(sizeBytes, sha256);
+		}
+		catch (Exception ex)
+		{
+			AppLog.Warn("download", $"Nao foi possivel ler metadados LFS do Hugging Face: {rawUrl}. {ex.Message}");
+			return null;
+		}
+	}
+
+	private static string? TryBuildHuggingFaceRawUrl(string downloadUrl)
+	{
+		if (!downloadUrl.Contains("huggingface.co", StringComparison.OrdinalIgnoreCase) ||
+			!downloadUrl.Contains("/resolve/", StringComparison.OrdinalIgnoreCase))
+		{
+			return null;
+		}
+
+		string normalized = downloadUrl.Split('?', 2)[0];
+		return normalized.Replace("/resolve/", "/raw/", StringComparison.OrdinalIgnoreCase);
+	}
+
+	private static async Task<long?> TryGetRemoteFileSizeAsync(string url)
+	{
+		try
+		{
+			using var request = new HttpRequestMessage(HttpMethod.Head, url);
+			using HttpResponseMessage response = await HttpClient.SendAsync(request, HttpCompletionOption.ResponseHeadersRead);
+			if (!response.IsSuccessStatusCode)
+			{
+				AppLog.Warn("download", $"HEAD sem sucesso para validacao de tamanho. status={(int)response.StatusCode}, url={url}");
+				return null;
+			}
+
+			return response.Content.Headers.ContentLength;
+		}
+		catch (Exception ex)
+		{
+			AppLog.Warn("download", $"Nao foi possivel consultar o tamanho remoto do arquivo: {url}. {ex.Message}");
+			return null;
+		}
+	}
+
+	private static async Task DownloadFileAsync(string url, string destinationPath, RemoteFileMetadata metadata)
 	{
 		using HttpResponseMessage response = await HttpClient.GetAsync(url, HttpCompletionOption.ResponseHeadersRead);
 		response.EnsureSuccessStatusCode();
 		AppLog.Info("download", $"Resposta HTTP recebida. status={(int)response.StatusCode}, url={url}");
 
-		long? totalBytes = response.Content.Headers.ContentLength;
+		long? totalBytes = response.Content.Headers.ContentLength ?? metadata.SizeBytes;
+		string tempPath = destinationPath + ".part";
+		TryDeleteFile(tempPath);
 		await using Stream input = await response.Content.ReadAsStreamAsync();
-		await using FileStream output = File.Create(destinationPath);
+		await using FileStream output = File.Create(tempPath);
+		using IncrementalHash? sha256 = string.IsNullOrWhiteSpace(metadata.Sha256)
+			? null
+			: IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
 
 		byte[] buffer = new byte[81920];
 		long totalRead = 0;
@@ -512,6 +646,7 @@ internal static class Program
 		while ((bytesRead = await input.ReadAsync(buffer)) > 0)
 		{
 			await output.WriteAsync(buffer.AsMemory(0, bytesRead));
+			sha256?.AppendData(buffer, 0, bytesRead);
 			totalRead += bytesRead;
 
 			if (totalBytes is > 0)
@@ -521,7 +656,35 @@ internal static class Program
 			}
 		}
 
+		if (totalBytes is long expected && totalRead != expected)
+		{
+			throw new IOException($"Download incompleto detectado. bytesRecebidos={totalRead}, bytesEsperados={expected}");
+		}
+
+		if (sha256 is not null)
+		{
+			string computedSha256 = Convert.ToHexString(sha256.GetHashAndReset()).ToLowerInvariant();
+			if (!string.Equals(computedSha256, metadata.Sha256, StringComparison.OrdinalIgnoreCase))
+			{
+				throw new IOException($"Checksum sha256 invalido. sha256Calculado={computedSha256}, sha256Esperado={metadata.Sha256}");
+			}
+		}
+
+		output.Close();
+		if (File.Exists(destinationPath))
+		{
+			File.Delete(destinationPath);
+		}
+		File.Move(tempPath, destinationPath);
+
 		Console.WriteLine("\rDownload concluido!      ");
+	}
+
+	private static async Task<string> ComputeFileSha256Async(string path)
+	{
+		await using FileStream stream = File.OpenRead(path);
+		byte[] hash = await SHA256.HashDataAsync(stream);
+		return Convert.ToHexString(hash).ToLowerInvariant();
 	}
 
 	private static void TryDeleteFile(string path)
@@ -957,7 +1120,13 @@ internal static class Program
 		public string FileName { get; set; } = string.Empty;
 
 		public string DownloadUrl { get; set; } = string.Empty;
+
+		public long? SizeBytes { get; set; }
+
+		public string? Sha256 { get; set; }
 	}
+
+	private sealed record RemoteFileMetadata(long? SizeBytes, string? Sha256);
 
 	private sealed class DefaultModelSelectionFile
 	{
