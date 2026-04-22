@@ -153,9 +153,11 @@ internal static class Program
 		Console.Write("Escolha o numero do modelo para baixar e usar como default (ou Enter para voltar): ");
 		string? selection = Console.ReadLine()?.Trim();
 		Console.WriteLine();
+		AppLog.Info("user-input", $"Selecao de modelo informada: {selection ?? "<null>"}");
 
 		if (string.IsNullOrWhiteSpace(selection))
 		{
+			AppLog.Info("default-model", "Selecao de modelo cancelada pelo usuario.");
 			return currentSession;
 		}
 
@@ -164,6 +166,7 @@ internal static class Program
 			selectedIndex > orderedModels.Count)
 		{
 			Console.WriteLine("Selecao invalida.\n");
+			AppLog.Warn("default-model", $"Selecao de modelo invalida: {selection}");
 			return currentSession;
 		}
 
@@ -724,6 +727,7 @@ internal static class Program
 		Console.WriteLine("Fluxo em 3 etapas carregado (Researcher -> Critic -> Summarizer)\n");
 		Console.Write("Digite o tema para pesquisar (ou Enter para voltar ao menu): ");
 		string? input = Console.ReadLine()?.Trim();
+		AppLog.Info("user-input", $"Tema de pesquisa informado: {input ?? "<null>"}");
 
 		if (string.IsNullOrWhiteSpace(input))
 		{
@@ -762,6 +766,7 @@ internal static class Program
 	{
 		Console.Write("Informe o path da imagem (ou Enter para voltar ao menu): ");
 		string? rawPath = Console.ReadLine()?.Trim().Trim('"');
+		AppLog.Info("user-input", $"Path de imagem informado: {rawPath ?? "<null>"}");
 
 		if (string.IsNullOrWhiteSpace(rawPath))
 		{
