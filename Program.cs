@@ -324,6 +324,12 @@ internal static class Program
 			AppLog.Error("session", $"Falha ao preparar sessao para mode={desiredMode}.", ex);
 			return null;
 		}
+		catch (Exception ex)
+		{
+			Console.WriteLine($"Falha ao preparar o modelo: {ex.Message}\n");
+			AppLog.Error("session", $"Falha ao preparar sessao para mode={desiredMode}.", ex);
+			return null;
+		}
 	}
 
 	private static CatalogModel? ResolveResearchModel(CatalogFile catalog)
@@ -397,27 +403,51 @@ internal static class Program
 		ModelParams parameters = CreateModelParams(modelPath, model);
 		Console.WriteLine("Carregando modelo...");
 
-		LLamaWeights weights = await LLamaWeights.LoadFromFileAsync(
-			parameters,
-			CancellationToken.None,
-			new Progress<float>(progress =>
-			{
-				Console.Write($"\rLoad: {progress * 100:F1}%   ");
-			}));
+		LLamaWeights? weights = null;
+		LLamaContext? context = null;
+		MtmdWeights? clipModel = null;
 
-		Console.WriteLine("\rModelo carregado!         ");
-		AppLog.Info("model-load", $"Modelo carregado com sucesso: {DescribeModel(model)}");
-
-		if (mode == AppMode.ImageDescription)
+		try
 		{
-			string projectorPath = GetLocalFilePath(model, modelCacheDir, "projector");
-			LLamaContext context = weights.CreateContext(parameters, NullLogger.Instance);
-			MtmdWeights clipModel = LoadMultimodalWeights(projectorPath, weights);
-			var executor = new InteractiveExecutor(context, clipModel, NullLogger.Instance);
-			return LoadedModelSession.ForVision(model, weights, context, clipModel, executor);
-		}
+			weights = await LLamaWeights.LoadFromFileAsync(
+				parameters,
+				CancellationToken.None,
+				new Progress<float>(progress =>
+				{
+					Console.Write($"\rLoad: {progress * 100:F1}%   ");
+				}));
 
-		return LoadedModelSession.ForText(model, weights, parameters);
+			Console.WriteLine("\rModelo carregado!         ");
+			AppLog.Info("model-load", $"Modelo carregado com sucesso: {DescribeModel(model)}");
+
+			if (mode == AppMode.ImageDescription)
+			{
+				string projectorPath = GetLocalFilePath(model, modelCacheDir, "projector");
+				long projectorSize = new FileInfo(projectorPath).Length;
+				AppLog.Info("model-load", $"Carregando projector multimodal. path={projectorPath}, sizeBytes={projectorSize}");
+
+				context = weights.CreateContext(parameters, NullLogger.Instance);
+				(MtmdWeights mtmdWeights, string mediaMarker) = await LoadMultimodalWeightsAsync(projectorPath, weights);
+				clipModel = mtmdWeights;
+				var executor = new InteractiveExecutor(context, clipModel, NullLogger.Instance);
+				LoadedModelSession session = LoadedModelSession.ForVision(model, weights, context, clipModel, executor, mediaMarker);
+				weights = null;
+				context = null;
+				clipModel = null;
+				return session;
+			}
+
+			LoadedModelSession textSession = LoadedModelSession.ForText(model, weights, parameters);
+			weights = null;
+			return textSession;
+		}
+		catch
+		{
+			clipModel?.Dispose();
+			context?.Dispose();
+			weights?.Dispose();
+			throw;
+		}
 	}
 
 	private static ModelParams CreateModelParams(string modelPath, CatalogModel model)
@@ -735,41 +765,15 @@ internal static class Program
 		};
 	}
 
-	private static MtmdWeights LoadMultimodalWeights(string projectorPath, LLamaWeights textWeights)
+	private static async Task<(MtmdWeights Weights, string MediaMarker)> LoadMultimodalWeightsAsync(string projectorPath, LLamaWeights textWeights)
 	{
-		Type handleType = typeof(SafeMtmdModelHandle);
-		Type contextParamsType = typeof(MtmdContextParams);
-		MethodInfo? loadMethod = handleType.GetMethod(
-			"LoadFromFile",
-			BindingFlags.Public | BindingFlags.Static,
-			[typeof(string), typeof(LLamaWeights), contextParamsType]);
+		MtmdContextParams mtmdParameters = MtmdContextParams.Default();
+		mtmdParameters.UseGpu = false;
+		mtmdParameters.NThreads = Math.Max(1, Environment.ProcessorCount);
 
-		if (loadMethod is null)
-		{
-			throw new NotSupportedException("LLamaSharp nao expoe SafeMtmdModelHandle.LoadFromFile nesta versao.");
-		}
-
-		object? contextParams = Activator.CreateInstance(contextParamsType);
-		object? handle = loadMethod.Invoke(null, [projectorPath, textWeights, contextParams]);
-		if (handle is null)
-		{
-			throw new InvalidOperationException("Falha ao carregar o projector multimodal.");
-		}
-
-		ConstructorInfo? constructor = typeof(MtmdWeights)
-			.GetConstructors(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance)
-			.FirstOrDefault(candidate =>
-			{
-				ParameterInfo[] parameters = candidate.GetParameters();
-				return parameters.Length == 1 && parameters[0].ParameterType == handleType;
-			});
-
-		if (constructor is null)
-		{
-			throw new NotSupportedException("Nao foi encontrado um construtor compativel para MtmdWeights.");
-		}
-
-		return (MtmdWeights)constructor.Invoke([handle]);
+		MtmdWeights weights = await MtmdWeights.LoadFromFileAsync(projectorPath, textWeights, mtmdParameters);
+		string mediaMarker = mtmdParameters.MediaMarker ?? NativeApi.MtmdDefaultMarker() ?? "<media>";
+		return (weights, mediaMarker);
 	}
 
 	private static bool IsUnsupportedMultimodalRequest(Exception ex)
@@ -784,6 +788,7 @@ internal static class Program
 			}
 
 			if (current.Message.Contains("mtmd", StringComparison.OrdinalIgnoreCase) ||
+				current.Message.Contains("llava", StringComparison.OrdinalIgnoreCase) ||
 				current.Message.Contains("multimodal", StringComparison.OrdinalIgnoreCase) ||
 				current.Message.Contains("projector", StringComparison.OrdinalIgnoreCase))
 			{
@@ -824,6 +829,7 @@ internal static class Program
 		private readonly LLamaContext? _context;
 		private readonly MtmdWeights? _clipModel;
 		private readonly InteractiveExecutor? _visionExecutor;
+		private readonly string? _visionMediaMarker;
 
 		private LoadedModelSession(
 			AppMode mode,
@@ -832,7 +838,8 @@ internal static class Program
 			ModelParams? textModelParams,
 			LLamaContext? context,
 			MtmdWeights? clipModel,
-			InteractiveExecutor? visionExecutor)
+			InteractiveExecutor? visionExecutor,
+			string? visionMediaMarker)
 		{
 			Mode = mode;
 			Alias = model.Alias;
@@ -842,6 +849,7 @@ internal static class Program
 			_context = context;
 			_clipModel = clipModel;
 			_visionExecutor = visionExecutor;
+			_visionMediaMarker = visionMediaMarker;
 			InferenceParams = new InferenceParams
 			{
 				MaxTokens = model.MaxTokens ?? 512,
@@ -860,12 +868,12 @@ internal static class Program
 
 		public static LoadedModelSession ForText(CatalogModel model, LLamaWeights weights, ModelParams textModelParams)
 		{
-			return new LoadedModelSession(AppMode.Research, model, weights, textModelParams, null, null, null);
+			return new LoadedModelSession(AppMode.Research, model, weights, textModelParams, null, null, null, null);
 		}
 
-		public static LoadedModelSession ForVision(CatalogModel model, LLamaWeights weights, LLamaContext context, MtmdWeights clipModel, InteractiveExecutor executor)
+		public static LoadedModelSession ForVision(CatalogModel model, LLamaWeights weights, LLamaContext context, MtmdWeights clipModel, InteractiveExecutor executor, string mediaMarker)
 		{
-			return new LoadedModelSession(AppMode.ImageDescription, model, weights, null, context, clipModel, executor);
+			return new LoadedModelSession(AppMode.ImageDescription, model, weights, null, context, clipModel, executor, mediaMarker);
 		}
 
 		public async Task<string> RunTextAsync(string systemPrompt, string userPrompt)
@@ -886,16 +894,16 @@ internal static class Program
 
 		public async Task<string> RunVisionAsync(string systemPrompt, string userPrompt, string imagePath)
 		{
-			if (_visionExecutor is null || _clipModel is null)
+			if (_visionExecutor is null || _clipModel is null || string.IsNullOrWhiteSpace(_visionMediaMarker))
 			{
 				throw new InvalidOperationException("Sessao atual nao suporta inferencia multimodal.");
 			}
 
-			byte[] imageBytes = await File.ReadAllBytesAsync(imagePath);
+			_visionExecutor.Embeds.Clear();
 			_clipModel.ClearMedia();
-			_clipModel.LoadMedia(imageBytes);
+			_visionExecutor.Embeds.Add(_clipModel.LoadMedia(imagePath));
 
-			string prompt = $"[System]\n{systemPrompt}\n\n[User]\n{userPrompt}";
+			string prompt = $"{_visionMediaMarker}\nUSER:\n{systemPrompt}\n\n{userPrompt}\nASSISTANT:\n";
 
 			try
 			{
@@ -903,6 +911,7 @@ internal static class Program
 			}
 			finally
 			{
+				_visionExecutor.Embeds.Clear();
 				_clipModel.ClearMedia();
 			}
 		}

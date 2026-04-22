@@ -1,5 +1,5 @@
 {
-  "version": 4,
+  "version": 5,
   "models": [
     {
       "alias": "gemma-2-2b-it",
@@ -114,23 +114,23 @@
       ]
     },
     {
-      "alias": "llava-v1.5-7b",
-      "variantId": "llava-v1.5-7b-q4_k-cpu",
-      "displayName": "LLaVA v1.5 7B Q4_K",
+      "alias": "gemma-3-4b-it",
+      "variantId": "gemma-3-4b-it-q4_k_m-cpu",
+      "displayName": "Gemma 3 4B IT Q4_K_M Vision",
       "inputModalities": "text,image",
-      "contextSize": 4096,
+      "contextSize": 8192,
       "gpuLayerCount": 999,
       "maxTokens": 512,
       "files": [
         {
           "kind": "model",
-          "fileName": "llava-v1.5-7b-Q4_K.gguf",
-          "downloadUrl": "https://huggingface.co/mozilla-ai/llava-v1.5-7b-llamafile/resolve/main/llava-v1.5-7b-Q4_K.gguf"
+          "fileName": "gemma-3-4b-it-Q4_K_M.gguf",
+          "downloadUrl": "https://huggingface.co/unsloth/gemma-3-4b-it-GGUF/resolve/main/gemma-3-4b-it-Q4_K_M.gguf"
         },
         {
           "kind": "projector",
-          "fileName": "llava-v1.5-7b-mmproj-Q4_0.gguf",
-          "downloadUrl": "https://huggingface.co/mozilla-ai/llava-v1.5-7b-llamafile/resolve/main/llava-v1.5-7b-mmproj-Q4_0.gguf"
+          "fileName": "mmproj-F16.gguf",
+          "downloadUrl": "https://huggingface.co/unsloth/gemma-3-4b-it-GGUF/resolve/main/mmproj-F16.gguf"
         }
       ]
     },

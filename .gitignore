@@ -55,4 +55,6 @@ nunit-*.xml
 
 # Homero
 .llamasharp-local**
+.logs**
+.tmp**
 .vscode**
